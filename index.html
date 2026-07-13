@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>Math Magic! 🧮</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.development.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.development.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @keyframes fall {
+      0%   { top: -6%; opacity: 1; transform: rotate(0deg) scale(1); }
+      85%  { opacity: 1; }
+      100% { top: 108%; opacity: 0; transform: rotate(720deg) scale(0.6); }
+    }
+    @keyframes shake {
+      0%,100% { transform: translateX(0); }
+      20%     { transform: translateX(-10px); }
+      40%     { transform: translateX(10px); }
+      60%     { transform: translateX(-7px); }
+      80%     { transform: translateX(7px); }
+    }
+    @keyframes bounceIn {
+      0%   { transform: scale(0.2); opacity: 0; }
+      60%  { transform: scale(1.15); opacity: 1; }
+      80%  { transform: scale(0.95); }
+      100% { transform: scale(1); }
+    }
+    @keyframes pulse-ring {
+      0%   { box-shadow: 0 0 0 0 rgba(74,222,128,0.6); }
+      70%  { box-shadow: 0 0 0 18px rgba(74,222,128,0); }
+      100% { box-shadow: 0 0 0 0 rgba(74,222,128,0); }
+    }
+    @keyframes timer-danger {
+      0%,100% { opacity: 1; } 50% { opacity: 0.5; }
+    }
+    .shake        { animation: shake 0.45s ease-in-out; }
+    .bounce-in    { animation: bounceIn 0.5s cubic-bezier(0.36,0.07,0.19,0.97) both; }
+    .mic-pulse    { animation: pulse-ring 1.2s ease-out infinite; }
+    .timer-danger { animation: timer-danger 0.6s ease-in-out infinite; }
+    body        { background: #bfdbfe; font-family: system-ui, -apple-system, sans-serif; }
+    * { -webkit-tap-highlight-color: transparent; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useCallback, useRef } = React;
+
+// ─── Constants ──────────────────────────────────────────────────────────────
+const GRADES = [
+  { id: "K", label: "Kinder",  full: "Kindergarten", emoji: "🌟" },
+  { id: "1", label: "1st",     full: "1st Grade",    emoji: "🎈" },
+  { id: "2", label: "2nd",     full: "2nd Grade",    emoji: "🚀" },
+  { id: "3", label: "3rd",     full: "3rd Grade",    emoji: "🦄" },
+  { id: "4", label: "4th",     full: "4th Grade",    emoji: "🏆" },
+  { id: "5", label: "5th",     full: "5th Grade",    emoji: "⭐" },
+];
+const LEVELS = [
+  { id: "beginner",     label: "Beginner",     emoji: "🌱", bg: "bg-green-400",  ring: "ring-green-300"  },
+  { id: "intermediate", label: "Intermediate", emoji: "🌻", bg: "bg-yellow-400", ring: "ring-yellow-300" },
+  { id: "advanced",     label: "Advanced",     emoji: "🔥", bg: "bg-orange-400", ring: "ring-orange-300" },
+  { id: "challenge",    label: "Challenge",    emoji: "🧩", bg: "bg-purple-600", ring: "ring-purple-300" },
+];
+// Time per question (seconds) by level
+const TIME_LIMITS = { beginner: 45, intermediate: 30, advanced: 20, challenge: 60 };
+const PRAISE = [
+  "Amazing! 🌟", "Brilliant! 🎉", "You got it! ✨",
+  "Super smart! 🚀", "Wow! 🏆", "Fantastic! 💫",
+  "Perfect! 🎯", "Keep going! ⚡",
+];
+const CONFETTI_COLORS = ["#FF6B6B","#FFE66D","#4ECDC4","#A8E6CF","#FF8B94","#C3A6FF","#FFD93D","#95E1D3"];
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+const rnd = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+// Small-number distractors (fixed offsets)
+function makeChoices(correct, count = 4, minVal = 0) {
+  const set = new Set([correct]);
+  const deltas = [1,-1,2,-2,3,-3,4,-4,5,-5,6,7,8,-6];
+  for (const d of deltas) {
+    if (set.size >= count) break;
+    const c = correct + d;
+    if (c >= minVal && c !== correct) set.add(c);
+  }
+  while (set.size < count) set.add(correct + rnd(2, 8));
+  return Array.from(set).sort(() => Math.random() - 0.5);
+}
+
+// Large-number distractors — offsets scale with answer size so choices aren't trivially wrong
+function makeChoicesScaled(correct, count = 4, minVal = 0) {
+  const step = Math.max(1, Math.round(Math.abs(correct) * 0.08 + 1));
+  const set = new Set([correct]);
+  const mults = [-1,1,-2,2,-3,3,-4,4,-0.5,0.5];
+  for (const m of mults) {
+    if (set.size >= count) break;
+    const c = Math.round(correct + step * m);
+    if (c >= minVal && !set.has(c)) set.add(c);
+  }
+  while (set.size < count) {
+    const c = correct + Math.round(step * rnd(-5, 5));
+    if (c >= minVal && !set.has(c)) set.add(c);
+  }
+  return Array.from(set).sort(() => Math.random() - 0.5);
+}
+
+function makeDecimalChoices(correct, count = 4) {
+  const intVal = Math.round(correct * 10);
+  return makeChoices(intVal, count, 1).map(c => Math.round(c) / 10);
+}
+
+// ─── Problem Generators ───────────────────────────────────────────────────────
+// lvl: 0 = Beginner  1 = Intermediate  2 = Advanced
+
+function genK(lvl) {
+  const t = rnd(0, 2);
+  const emojis = ["🍎","⭐","🐣","🌸","🎈","🐸","🦋","🍕","🐱","🌻"];
+
+  // ── CHALLENGE: word problems, patterns, two-step (Kangaroo-style) ───────────
+  if (lvl === 3) {
+    const ct = rnd(0, 3);
+    if (ct === 0) {
+      // Number pattern — fill the blank (skip-counting by 2 or 5)
+      const step = [2,5][rnd(0,1)], start = rnd(0,5)*step, pos = rnd(1,3);
+      const seq = [0,1,2,3,4].map(i=>start+i*step);
+      const ans = seq[pos], shown = seq.map((v,i)=>i===pos?"___":v).join(", ");
+      return { q: `Fill in the blank:\n${shown}`, a: ans, choices: makeChoices(ans,4,0), hint: `Each number grows by ${step}!` };
+    }
+    if (ct === 1) {
+      // Two-step add then subtract
+      const s = rnd(3,7), add = rnd(2,5), sub = rnd(1,s+add-2), ans = s+add-sub;
+      return { q: `${s} birds sit on a branch.\n${add} more land, then ${sub} fly away.\nHow many birds are left?`, a: ans, choices: makeChoices(ans,4,0), hint: `First add: ${s}+${add}=${s+add}. Then subtract ${sub}!` };
+    }
+    if (ct === 2) {
+      // Missing start
+      const start = rnd(3,7), added = rnd(2,4), total = start+added;
+      return { q: `Some frogs are in a pond.\n${added} more jump in — now there are ${total} frogs.\nHow many were there at the start?`, a: start, choices: makeChoices(start,4,0), hint: `${total} − ${added} = ?` };
+    }
+    // "How many more?" comparison
+    const big = rnd(5,9), small = rnd(1,big-2);
+    return { q: `Sam has ${big} 🍎. Kim has ${small} 🍎.\nHow many more does Sam have?`, a: big-small, choices: makeChoices(big-small,4,0), hint: `Subtract: ${big} − ${small}!` };
+  }
+
+  // ── BEGINNER: counting ≤5, +/− within 5, "what comes after" 1-4 ───────────
+  if (lvl === 0) {
+    if (t === 0) {
+      const n = rnd(1, 5), em = emojis[rnd(0, emojis.length-1)];
+      return { q: `How many ${em}?\n${em.repeat(n)}`, a: n, choices: makeChoices(n,4,0), hint: "Count them one by one!" };
+    }
+    if (t === 1) {
+      const a = rnd(0,3), b = rnd(0,3);
+      return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoices(a+b,4,0), hint: `Count up ${b} from ${a}!` };
+    }
+    const n = rnd(1,4);
+    return { q: `What comes after ${n}?`, a: n+1, choices: makeChoices(n+1,4,0), hint: `Just one more than ${n}!` };
+  }
+
+  // ── INTERMEDIATE: counting ≤10, +/− within 10, "what comes after" 1-9 ────
+  if (lvl === 1) {
+    if (t === 0) {
+      const n = rnd(1,10), em = emojis[rnd(0,emojis.length-1)];
+      return { q: `How many ${em}?\n${em.repeat(n)}`, a: n, choices: makeChoices(n,4,0), hint: "Count carefully!" };
+    }
+    if (t === 1) {
+      const a = rnd(0,5), b = rnd(0,5);
+      return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoices(a+b,4,0), hint: `Start at ${a} and count up ${b}!` };
+    }
+    const b = rnd(1,5), a = rnd(b,10);
+    return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoices(a-b,4,0), hint: `Count back ${b} from ${a}!` };
+  }
+
+  // ── ADVANCED: skip-count by 2s, missing addend ≤20, subtract ≤20 ─────────
+  if (t === 0) {
+    const start = rnd(0,8)*2, steps = rnd(2,4), ans = start+steps*2;
+    const seq = Array.from({length:steps},(_,i)=>start+i*2).join(", ");
+    return { q: `${seq}, ___ = ?`, a: ans, choices: makeChoices(ans,4,0), hint: `Count by 2s from ${start}!` };
+  }
+  if (t === 1) {
+    const a = rnd(5,15), ans = rnd(3,10), total = a+ans;
+    return { q: `${a} + ___ = ${total}`, a: ans, choices: makeChoices(ans,4,0), hint: `Count up from ${a} to ${total}!` };
+  }
+  const b = rnd(3,10), a = rnd(b+3,20);
+  return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoices(a-b,4,0), hint: `Start at ${a}, count back ${b}!` };
+}
+
+function gen1(lvl) {
+  const t = rnd(0, 3);
+
+  // ── CHALLENGE: two-step word problems, multiplication as groups, legs ──────
+  if (lvl === 3) {
+    const ct = rnd(0, 3);
+    if (ct === 0) {
+      // Two-step word problem
+      const start = rnd(10,18), add = rnd(3,8), give = rnd(2, Math.min(start+add-5, 12));
+      const ans = start+add-give;
+      return { q: `A basket has ${start} apples.\n${add} more are added, then ${give} are eaten.\nHow many apples are left?`, a: ans, choices: makeChoices(ans,4,0), hint: `Step 1: ${start}+${add}=${start+add}. Then −${give}!` };
+    }
+    if (ct === 1) {
+      // Multiplication as repeated groups
+      const groups = rnd(2,5), each = rnd(2,5);
+      return { q: `There are ${groups} bags.\nEach bag holds ${each} oranges.\nHow many oranges in all?`, a: groups*each, choices: makeChoices(groups*each,4,0), hint: `Count by ${each}s, ${groups} times!` };
+    }
+    if (ct === 2) {
+      // Legs problem (all four-legged animals)
+      const animals = rnd(2,5);
+      const animName = ["dogs","horses","cows","cats","sheep"][rnd(0,4)];
+      return { q: `${animals} ${animName} are in a field.\nHow many legs in all?`, a: animals*4, choices: makeChoices(animals*4,4,0), hint: `Each animal has 4 legs. ${animals} × 4 = ?` };
+    }
+    // Comparison — "how many more"
+    const big = rnd(14,24), small = rnd(5,big-4);
+    return { q: `Team A scored ${big} points.\nTeam B scored ${small} points.\nBy how many points did Team A win?`, a: big-small, choices: makeChoices(big-small,4,0), hint: `Subtract: ${big} − ${small}!` };
+  }
+
+  // ── BEGINNER: +/− within 10, simple missing addend ≤10 ───────────────────
+  if (lvl === 0) {
+    if (t === 0||t === 3) {
+      const a = rnd(0,5), b = rnd(0,5);
+      return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoices(a+b,4,0), hint: `Count up ${b} from ${a}!` };
+    }
+    if (t === 1) {
+      const b = rnd(0,5), a = rnd(b,10);
+      return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoices(a-b,4,0), hint: `Count back ${b} from ${a}!` };
+    }
+    const a = rnd(1,6), total = rnd(a+1,10);
+    return { q: `${a} + ___ = ${total}`, a: total-a, choices: makeChoices(total-a,4,0), hint: `How many more to get from ${a} to ${total}?` };
+  }
+
+  // ── INTERMEDIATE: +/− within 20, missing addend ≤20 ─────────────────────
+  if (lvl === 1) {
+    if (t === 0||t === 3) {
+      const a = rnd(0,10), b = rnd(0,10);
+      return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoices(a+b,4,0), hint: `Start at ${a} and count up ${b}!` };
+    }
+    if (t === 1) {
+      const b = rnd(0,10), a = rnd(b,20);
+      return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoices(a-b,4,0), hint: `Count back ${b} from ${a}!` };
+    }
+    const a = rnd(1,12), total = rnd(a+2,20);
+    return { q: `${a} + ___ = ${total}`, a: total-a, choices: makeChoices(total-a,4,0), hint: `What adds to ${a} to make ${total}?` };
+  }
+
+  // ── ADVANCED: 3-addend sums, 2-digit +/−, large missing addend ───────────
+  if (t === 0) {
+    const a = rnd(3,9), b = rnd(3,9), c = rnd(3,9);
+    return { q: `${a} + ${b} + ${c} = ?`, a: a+b+c, choices: makeChoices(a+b+c,4,0), hint: `Add ${a}+${b} first, then +${c}!` };
+  }
+  if (t === 1) {
+    const a = rnd(11,49), b = rnd(11,49);
+    return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoices(a+b,4,0), hint: "Add ones column first, then tens!" };
+  }
+  if (t === 2) {
+    const b = rnd(11,30), a = rnd(b+5,70);
+    return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoices(a-b,4,0), hint: "Subtract ones first, then tens!" };
+  }
+  const a = rnd(11,40), ans = rnd(11,30), total = a+ans;
+  return { q: `${a} + ___ = ${total}`, a: ans, choices: makeChoices(ans,4,0), hint: `What do you add to ${a} to reach ${total}?` };
+}
+
+function gen2(lvl) {
+  const t = rnd(0, 3);
+
+  // ── CHALLENGE: array/row word problems, equal sharing, rate × time ─────────
+  if (lvl === 3) {
+    const ct = rnd(0, 3);
+    if (ct === 0) {
+      // Rows × columns array
+      const rows = rnd(4,8), cols = rnd(4,8);
+      return { q: `A garden has ${rows} rows of flowers.\nEach row has ${cols} flowers.\nHow many flowers in all?`, a: rows*cols, choices: makeChoicesScaled(rows*cols,4,0), hint: `${rows} × ${cols} = ?` };
+    }
+    if (ct === 1) {
+      // Equal sharing (division word problem)
+      const groups = rnd(3,8), each = rnd(4,9), total = groups*each;
+      return { q: `${total} children are put into equal groups of ${each}.\nHow many groups are there?`, a: groups, choices: makeChoices(groups,4,1), hint: `${total} ÷ ${each} = ?` };
+    }
+    if (ct === 2) {
+      // Money: earn per day × days
+      const perDay = rnd(3,8), days = rnd(4,9);
+      return { q: `Priya earns $${perDay} every day helping at home.\nHow much does she earn in ${days} days?`, a: perDay*days, choices: makeChoicesScaled(perDay*days,4,0), hint: `$${perDay} × ${days} = ?` };
+    }
+    // Distance = rate × time (small numbers)
+    const speed = rnd(5,9), time = rnd(4,8);
+    return { q: `A toy car moves ${speed} cm every second.\nHow far does it go in ${time} seconds?`, a: speed*time, choices: makeChoicesScaled(speed*time,4,0), hint: `${speed} cm × ${time} seconds = ?` };
+  }
+
+  // ── BEGINNER: +/− within 30, ×2 and ×5 tables ────────────────────────────
+  if (lvl === 0) {
+    if (t === 0||t === 3) {
+      const a = rnd(5,20), b = rnd(5,20);
+      return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoices(a+b,4,0), hint: "Add tens first, then ones!" };
+    }
+    if (t === 1) {
+      const b = rnd(1,15), a = rnd(b,30);
+      return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoices(a-b,4,0), hint: `What plus ${b} equals ${a}?` };
+    }
+    const base = [2,5][rnd(0,1)], n = rnd(1,10);
+    return { q: `${base} × ${n} = ?`, a: base*n, choices: makeChoices(base*n,4,0), hint: `Count by ${base}s, ${n} times!` };
+  }
+
+  // ── INTERMEDIATE: +/− within 100, ×2 ×5 ×10 tables, missing factor ───────
+  if (lvl === 1) {
+    if (t === 0||t === 3) {
+      const a = rnd(10,60), b = rnd(10,60);
+      return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoices(a+b,4,0), hint: "Add tens first, then ones!" };
+    }
+    if (t === 1) {
+      const b = rnd(5,40), a = rnd(b+5,100);
+      return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoices(a-b,4,0), hint: `Subtract tens, then ones!` };
+    }
+    if (t === 2) {
+      const base = [2,5,10][rnd(0,2)], n = rnd(1,12);
+      return { q: `${base} × ${n} = ?`, a: base*n, choices: makeChoices(base*n,4,0), hint: `Count by ${base}s, ${n} times!` };
+    }
+    const base = [2,5,10][rnd(0,2)], n = rnd(2,10);
+    return { q: `___ × ${base} = ${base*n}`, a: n, choices: makeChoices(n,4,1), hint: `What times ${base} gives ${base*n}?` };
+  }
+
+  // ── ADVANCED: 3-digit +/−, full ×/÷ tables 3-9, missing factor ───────────
+  if (t === 0) {
+    const a = rnd(100,499), b = rnd(100,499);
+    return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoicesScaled(a+b,4,0), hint: "Add ones, tens, then hundreds!" };
+  }
+  if (t === 1) {
+    const b = rnd(50,300), a = rnd(b+20,700);
+    return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoicesScaled(a-b,4,0), hint: "Subtract ones, tens, then hundreds!" };
+  }
+  if (t === 2) {
+    const base = rnd(3,9), n = rnd(3,12);
+    return { q: `${base} × ${n} = ?`, a: base*n, choices: makeChoices(base*n,4,0), hint: `Think: ${base} groups of ${n}!` };
+  }
+  const base = rnd(3,9), n = rnd(3,9);
+  return { q: `___ × ${base} = ${base*n}`, a: n, choices: makeChoices(n,4,1), hint: `What times ${base} gives ${base*n}?` };
+}
+
+function gen3(lvl) {
+  const t = rnd(0, 3);
+
+  // ── CHALLENGE: perimeter, division word problem, two-step, number pattern ──
+  if (lvl === 3) {
+    const ct = rnd(0, 3);
+    if (ct === 0) {
+      // Perimeter of rectangle
+      const l = rnd(8,20), w = rnd(4,l), perim = 2*(l+w);
+      return { q: `A park is ${l} m long and ${w} m wide.\nWhat is the perimeter of the park?`, a: perim, choices: makeChoicesScaled(perim,4,0), hint: `Perimeter = 2 × (length + width) = 2 × (${l}+${w})!` };
+    }
+    if (ct === 1) {
+      // Division word problem (larger numbers)
+      const classes = rnd(6,14), each = rnd(6,12), total = classes*each;
+      return { q: `${total} students are divided equally into ${classes} classrooms.\nHow many students are in each classroom?`, a: each, choices: makeChoices(each,4,1), hint: `${total} ÷ ${classes} = ?` };
+    }
+    if (ct === 2) {
+      // Two-step: total items minus sold
+      const boxes = rnd(5,10), perBox = rnd(8,12), sold = rnd(5, boxes*perBox/3|0);
+      const ans = boxes*perBox - sold;
+      return { q: `A store has ${boxes} boxes with ${perBox} eggs each.\n${sold} eggs are sold.\nHow many eggs remain?`, a: ans, choices: makeChoicesScaled(ans,4,0), hint: `Total = ${boxes}×${perBox}=${boxes*perBox}. Then −${sold}!` };
+    }
+    // Geometric number pattern (×2 or ×3)
+    const start = rnd(2,5), mult = [2,3][rnd(0,1)];
+    const seq = [start, start*mult, start*mult*mult, start*mult*mult*mult];
+    return { q: `${seq[0]}, ${seq[1]}, ${seq[2]}, ___\nWhat comes next?`, a: seq[3], choices: makeChoicesScaled(seq[3],4,0), hint: `Each number is multiplied by ${mult}!` };
+  }
+
+  // ── BEGINNER: ×/÷ tables 2-5, simple missing factor ──────────────────────
+  if (lvl === 0) {
+    if (t === 0||t === 3) {
+      const a = rnd(2,5), b = rnd(2,5);
+      return { q: `${a} × ${b} = ?`, a: a*b, choices: makeChoices(a*b,4,0), hint: `Think: ${a} groups of ${b}!` };
+    }
+    if (t === 1) {
+      const a = rnd(2,5), b = rnd(2,5), p = a*b;
+      return { q: `${p} ÷ ${b} = ?`, a: a, choices: makeChoices(a,4,1), hint: `What × ${b} = ${p}?` };
+    }
+    const a = rnd(2,5), b = rnd(2,5);
+    return { q: `___ × ${a} = ${a*b}`, a: b, choices: makeChoices(b,4,1), hint: `What times ${a} gives ${a*b}?` };
+  }
+
+  // ── INTERMEDIATE: full ×/÷ tables up to 9×9, missing factor ─────────────
+  if (lvl === 1) {
+    if (t === 0||t === 3) {
+      const a = rnd(2,9), b = rnd(2,9);
+      return { q: `${a} × ${b} = ?`, a: a*b, choices: makeChoices(a*b,4,0), hint: `Think: ${a} groups of ${b}!` };
+    }
+    if (t === 1) {
+      const a = rnd(2,9), b = rnd(2,9), p = a*b;
+      return { q: `${p} ÷ ${b} = ?`, a: a, choices: makeChoices(a,4,1), hint: `What × ${b} = ${p}?` };
+    }
+    if (t === 2) {
+      const a = rnd(2,9), b = rnd(2,9);
+      return { q: `___ × ${a} = ${a*b}`, a: b, choices: makeChoices(b,4,1), hint: `What times ${a} gives ${a*b}?` };
+    }
+    const a = rnd(2,9), b = rnd(2,9), p = a*b;
+    return { q: `${p} ÷ ${a} = ?`, a: b, choices: makeChoices(b,4,1), hint: `How many groups of ${a} fit in ${p}?` };
+  }
+
+  // ── ADVANCED: 2-digit×1-digit, larger division, two-step, 3 factors ──────
+  if (t === 0) {
+    const a = rnd(11,49), b = rnd(3,9);
+    return { q: `${a} × ${b} = ?`, a: a*b, choices: makeChoicesScaled(a*b,4,0), hint: `(${Math.floor(a/10)*10}×${b}) + (${a%10}×${b})!` };
+  }
+  if (t === 1) {
+    const b = rnd(3,9), q = rnd(7,15), dividend = b*q;
+    return { q: `${dividend} ÷ ${b} = ?`, a: q, choices: makeChoices(q,4,1), hint: `What × ${b} = ${dividend}?` };
+  }
+  if (t === 2) {
+    const a = rnd(3,9), b = rnd(3,9), c = rnd(2,20);
+    return { q: `${a} × ${b} + ${c} = ?`, a: a*b+c, choices: makeChoicesScaled(a*b+c,4,0), hint: `Multiply first: ${a}×${b}=${a*b}, then add ${c}!` };
+  }
+  const a = rnd(2,6), b = rnd(2,6), c = rnd(2,6);
+  return { q: `${a} × ${b} × ${c} = ?`, a: a*b*c, choices: makeChoicesScaled(a*b*c,4,0), hint: `Do ${a}×${b} first, then ×${c}!` };
+}
+
+function gen4(lvl) {
+  const t = rnd(0, 3);
+
+  // ── CHALLENGE: speed×time, perimeter, fractions of quantity, algebra trick ─
+  if (lvl === 3) {
+    const ct = rnd(0, 3);
+    if (ct === 0) {
+      // Distance = speed × time
+      const speed = rnd(4,9)*10, hours = rnd(2,6), dist = speed*hours;
+      return { q: `A bus travels at ${speed} km/h for ${hours} hours.\nHow many kilometres does it travel?`, a: dist, choices: makeChoicesScaled(dist,4,0), hint: `Distance = Speed × Time = ${speed} × ${hours}!` };
+    }
+    if (ct === 1) {
+      // Perimeter from area clue: given l and w, find perimeter
+      const l = rnd(12,24), w = rnd(7,l), perim = 2*(l+w);
+      return { q: `A rectangular field is ${l} m long and ${w} m wide.\nWhat is the perimeter in metres?`, a: perim, choices: makeChoicesScaled(perim,4,0), hint: `P = 2 × (${l} + ${w}) = 2 × ${l+w}!` };
+    }
+    if (ct === 2) {
+      // Fraction of a whole-number quantity (nice fractions)
+      const pairs = [[1,4],[3,4],[1,3],[2,3],[2,5],[3,5]];
+      const [num,den] = pairs[rnd(0,pairs.length-1)];
+      const base = den * rnd(4,12);
+      const ans = base*num/den;
+      return { q: `What is ${num}/${den} of ${base}?`, a: ans, choices: makeChoicesScaled(ans,4,0), hint: `Divide ${base} by ${den} first, then multiply by ${num}!` };
+    }
+    // Distributive trick: a×(b+1) − a×b = a
+    const a = rnd(12,25), b = rnd(8,20);
+    return { q: `${a} × ${b+1} − ${a} × ${b} = ?`, a: a, choices: makeChoices(a,4,1), hint: `Factor out: ${a}×(${b+1}−${b}) = ${a}×1 = ?` };
+  }
+
+  // ── BEGINNER: 2-3 digit +, 2-digit × 1-digit (small), simple fractions ───
+  if (lvl === 0) {
+    if (t === 0||t === 3) {
+      const a = rnd(20,150), b = rnd(20,150);
+      return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoicesScaled(a+b,4,0), hint: "Add ones, then tens, then hundreds!" };
+    }
+    if (t === 1) {
+      const a = rnd(10,40), b = rnd(2,6);
+      return { q: `${a} × ${b} = ?`, a: a*b, choices: makeChoicesScaled(a*b,4,0), hint: `${a} groups of ${b}!` };
+    }
+    const [num,den] = [[1,2],[1,4],[3,4]][rnd(0,2)];
+    const total = den * rnd(2,6);
+    return { q: `What is ${num}/${den} of ${total}?`, a: (total*num)/den, choices: makeChoices((total*num)/den,4,0), hint: `Divide ${total} into ${den} parts, then take ${num}!` };
+  }
+
+  // ── INTERMEDIATE: 3-digit +/−, 2-digit × 1-digit (harder), fractions ─────
+  if (lvl === 1) {
+    if (t === 0||t === 3) {
+      const a = rnd(100,600), b = rnd(100,600);
+      return { q: `${a} + ${b} = ?`, a: a+b, choices: makeChoicesScaled(a+b,4,0), hint: "Column by column, right to left!" };
+    }
+    if (t === 1) {
+      const a = rnd(11,60), b = rnd(3,9);
+      return { q: `${a} × ${b} = ?`, a: a*b, choices: makeChoicesScaled(a*b,4,0), hint: `Split ${a} into tens and ones first!` };
+    }
+    if (t === 2) {
+      const b = rnd(50,300), a = rnd(b+50,700);
+      return { q: `${a} − ${b} = ?`, a: a-b, choices: makeChoicesScaled(a-b,4,0), hint: "Borrow where needed!" };
+    }
+    const [num,den] = [[1,3],[2,3],[1,6],[1,4],[3,4]][rnd(0,4)];
+    const total = den * rnd(2,8);
+    return { q: `What is ${num}/${den} of ${total}?`, a: (total*num)/den, choices: makeChoices((total*num)/den,4,0), hint: `Divide ${total} by ${den}, then × ${num}!` };
+  }
+
+  // ── ADVANCED: 2-digit×2-digit, long division, area, unlike fractions ──────
+  function gcd2(a,b) { return b===0?a:gcd2(b,a%b); }
+  if (t === 0) {
+    const a = rnd(12,99), b = rnd(12,49);
+    return { q: `${a} × ${b} = ?`, a: a*b, choices: makeChoicesScaled(a*b,4,0), hint: `(${a}×${Math.floor(b/10)*10}) + (${a}×${b%10})!` };
+  }
+  if (t === 1) {
+    const divisor = rnd(6,15), quotient = rnd(8,20);
+    const dividend = divisor*quotient;
+    return { q: `${dividend} ÷ ${divisor} = ?`, a: quotient, choices: makeChoices(quotient,4,1), hint: `How many times does ${divisor} fit in ${dividend}?` };
+  }
+  if (t === 2) {
+    const w = rnd(8,25), h = rnd(8,25);
+    return { q: `Rectangle: ${w} cm wide × ${h} cm tall\nWhat is the area?`, a: w*h, choices: makeChoicesScaled(w*h,4,0), hint: `Area = width × height = ${w}×${h}!` };
+  }
+  const denPairs = [[2,4],[3,6],[4,8],[2,6],[3,9]];
+  const [d1,d2] = denPairs[rnd(0,denPairs.length-1)];
+  const n1 = rnd(1,d1-1), n2 = rnd(1,d2-1);
+  const lcd = d2, ansNum = n1*(lcd/d1)+n2;
+  const g = gcd2(ansNum,lcd), ansVal = ansNum/lcd;
+  const choiceNums = makeChoicesScaled(Math.round(ansVal*12),4,1).map(x=>x/12);
+  return { q: `${n1}/${d1} + ${n2}/${d2} = ?`, a: ansVal, choices: choiceNums, hint: `Make ${n1}/${d1} use denominator ${lcd} first!`, isDecimal: true };
+}
+
+function gen5(lvl) {
+  const t = rnd(0, 3);
+
+  // ── CHALLENGE: average, speed, arithmetic series, area tiling, LCM ─────────
+  if (lvl === 3) {
+    const ct = rnd(0, 3);
+    if (ct === 0) {
+      // Average — guarantee integer result
+      const count = rnd(3,5), avg = rnd(12,28);
+      let vals;
+      if (count === 3) vals = [avg-rnd(1,6), avg, avg+rnd(1,6)].map(v=>v+(avg-Math.round((avg-rnd(1,6)+avg+avg+rnd(1,6))/3)));
+      // easier: symmetric construction
+      const spread = rnd(2,8);
+      if (count === 3) vals = [avg-spread, avg, avg+spread];
+      else if (count === 4) vals = [avg-spread, avg-1, avg+1, avg+spread];
+      else vals = [avg-spread, avg-2, avg, avg+2, avg+spread];
+      vals = vals.sort(()=>Math.random()-0.5);
+      return { q: `Find the average of:\n${vals.join(", ")}`, a: avg, choices: makeChoicesScaled(avg,4,0), hint: `Add all ${count} numbers, then divide by ${count}!` };
+    }
+    if (ct === 1) {
+      // Speed = distance / time
+      const speed = rnd(4,9)*10, hours = rnd(2,5), dist = speed*hours;
+      return { q: `A car travels ${dist} km in ${hours} hours.\nWhat is its speed in km/h?`, a: speed, choices: makeChoicesScaled(speed,4,0), hint: `Speed = Distance ÷ Time = ${dist} ÷ ${hours}!` };
+    }
+    if (ct === 2) {
+      // Sum of even numbers 2 to 2n: n×(n+1)
+      const n = rnd(4,10), sum = n*(n+1);
+      return { q: `What is the sum of all even numbers\nfrom 2 to ${n*2}?\n(2 + 4 + 6 + … + ${n*2})`, a: sum, choices: makeChoicesScaled(sum,4,0), hint: `There are ${n} even numbers. Sum = ${n} × ${n+1}!` };
+    }
+    // Tiling: room area ÷ tile area
+    const tileArea = [1,2,4][rnd(0,2)], roomL = rnd(3,8)*tileArea*2, roomW = rnd(3,8)*tileArea;
+    const tiles = (roomL*roomW)/tileArea;
+    return { q: `A room is ${roomL}m × ${roomW}m.\nEach tile covers ${tileArea} m².\nHow many tiles are needed?`, a: tiles, choices: makeChoicesScaled(tiles,4,0), hint: `Room area = ${roomL}×${roomW}=${roomL*roomW} m². Divide by ${tileArea}!` };
+  }
+
+  // ── BEGINNER: decimal + (tenths), % 10/25/50, simple a + b×c ─────────────
+  if (lvl === 0) {
+    if (t === 0||t === 3) {
+      const a = rnd(11,59)/10, b = rnd(11,59)/10;
+      const ans = Math.round((a+b)*10)/10;
+      return { q: `${a.toFixed(1)} + ${b.toFixed(1)} = ?`, a: ans, choices: makeDecimalChoices(ans,4), hint: "Line up the decimal points!", isDecimal: true };
+    }
+    if (t === 1) {
+      const opts = [[10,10],[25,4],[50,2]], [pct,mult] = opts[rnd(0,2)];
+      const total = rnd(1,10)*mult;
+      return { q: `${pct}% of ${total} = ?`, a: total*pct/100, choices: makeChoices(total*pct/100,4,0), hint: `${pct}% means ${pct} out of 100!` };
+    }
+    const a = rnd(1,6), b = rnd(2,6), c = rnd(2,6);
+    return { q: `${a} + ${b} × ${c} = ?`, a: a+b*c, choices: makeChoices(a+b*c,4,0), hint: "Multiply first, then add!" };
+  }
+
+  // ── INTERMEDIATE: decimal +/−, % 20/40/75, two-term expressions ──────────
+  if (lvl === 1) {
+    if (t === 0||t === 3) {
+      const a = rnd(11,89)/10, b = rnd(11,89)/10;
+      const ans = Math.round((a+b)*10)/10;
+      return { q: `${a.toFixed(1)} + ${b.toFixed(1)} = ?`, a: ans, choices: makeDecimalChoices(ans,4), hint: "Line up decimals, then add!", isDecimal: true };
+    }
+    if (t === 1) {
+      const opts = [[20,5],[40,5],[75,4]], [pct,mult] = opts[rnd(0,2)];
+      const total = rnd(2,12)*mult;
+      return { q: `${pct}% of ${total} = ?`, a: total*pct/100, choices: makeChoices(total*pct/100,4,0), hint: `${pct}/100 × ${total}!` };
+    }
+    if (t === 2) {
+      const a = rnd(2,9), b = rnd(2,9), c = rnd(2,9), d = rnd(2,9);
+      return { q: `${a} × ${b} + ${c} × ${d} = ?`, a: a*b+c*d, choices: makeChoicesScaled(a*b+c*d,4,0), hint: `Do both multiplications first, then add!` };
+    }
+    const a = rnd(1,9), b = rnd(2,9), c = rnd(2,9);
+    return { q: `${a} + ${b} × ${c} = ?`, a: a+b*c, choices: makeChoices(a+b*c,4,0), hint: "Multiply FIRST, then add!" };
+  }
+
+  // ── ADVANCED: decimal ×, harder %, exponents, multi-step brackets ─────────
+  if (t === 0) {
+    const a = rnd(11,49), b = rnd(2,9), av = a/10;
+    const ans = Math.round(av*b*10)/10;
+    return { q: `${av.toFixed(1)} × ${b} = ?`, a: ans, choices: makeChoicesScaled(Math.round(ans*10),4,1).map(x=>x/10), hint: `${a}×${b}=${a*b}, then place decimal!`, isDecimal: true };
+  }
+  if (t === 1) {
+    const pct = [15,30,35,40,60,75][rnd(0,5)];
+    const base = rnd(2,20)*20;
+    const ans = base*pct/100;
+    return { q: `${pct}% of ${base} = ?`, a: ans, choices: makeChoicesScaled(ans,4,0), hint: `${pct}/100 × ${base}!` };
+  }
+  if (t === 2) {
+    const bases=[2,2,2,3,4,5,3], exps=[2,3,4,2,2,2,3];
+    const i = rnd(0,bases.length-1), base=bases[i], exp=exps[i], ans=Math.pow(base,exp);
+    const sym = ["²","³","⁴"][exp-2] || `^${exp}`;
+    return { q: `${base}${sym} = ?`, a: ans, choices: makeChoicesScaled(ans,4,0), hint: `${base} × itself, ${exp} times!` };
+  }
+  const a=rnd(3,9), b=rnd(3,9), c=rnd(2,6), d=rnd(2,15), ans=(a+b)*c-d;
+  return { q: `(${a} + ${b}) × ${c} − ${d} = ?`, a: ans, choices: makeChoicesScaled(ans,4,0), hint: `Brackets first: (${a}+${b})=${a+b}, ×${c}=${( a+b)*c}, −${d}!` };
+}
+
+const GENERATORS = { K: genK, "1": gen1, "2": gen2, "3": gen3, "4": gen4, "5": gen5 };
+
+function generateProblem(grade, level) {
+  const lvl = { beginner: 0, intermediate: 1, advanced: 2, challenge: 3 }[level];
+  const raw = (GENERATORS[grade] || genK)(lvl);
+  return { question: raw.q, answer: raw.a, choices: raw.choices, hint: raw.hint, isDecimal: raw.isDecimal || false };
+}
+
+// ─── Confetti ─────────────────────────────────────────────────────────────────
+function Confetti({ active }) {
+  if (!active) return null;
+  const pieces = Array.from({ length: 45 }, (_, i) => ({
+    id: i,
+    left: rnd(2, 98),
+    delay: rnd(0, 700),
+    dur: rnd(1300, 2200),
+    color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+    size: rnd(8, 18),
+    round: i % 3 !== 0,
+  }));
+  return (
+    <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
+      {pieces.map(p => (
+        <div key={p.id} style={{
+          position: "absolute", left: `${p.left}%`, top: "-6%",
+          width: p.size, height: p.size,
+          backgroundColor: p.color,
+          borderRadius: p.round ? "50%" : "3px",
+          animation: `fall ${p.dur}ms ${p.delay}ms ease-in forwards`,
+        }} />
+      ))}
+    </div>
+  );
+}
+
+// ─── Star Burst ───────────────────────────────────────────────────────────────
+function Stars({ count }) {
+  return (
+    <div className="flex justify-center gap-1 mt-2">
+      {Array.from({ length: Math.min(count, 5) }, (_, i) => (
+        <span key={i} className="text-3xl bounce-in inline-block" style={{ animationDelay: `${i * 90}ms` }}>⭐</span>
+      ))}
+    </div>
+  );
+}
+
+// ─── Home Screen ──────────────────────────────────────────────────────────────
+function HomeScreen({ onStart }) {
+  const [grade, setGrade] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("mmPrefs") || "{}").grade || null; } catch { return null; }
+  });
+  const [level, setLevel] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("mmPrefs") || "{}").level || null; } catch { return null; }
+  });
+
+  const start = (mode) => {
+    try { localStorage.setItem("mmPrefs", JSON.stringify({ grade, level })); } catch {}
+    onStart(grade, level, mode);
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-sky-400 via-blue-300 to-indigo-300 flex flex-col items-center py-6 px-4">
+      {/* Logo */}
+      <div className="text-center mb-5">
+        <div className="text-7xl mb-1 drop-shadow-xl select-none">🧮</div>
+        <h1 className="text-5xl font-black text-white select-none" style={{ textShadow: "3px 3px 0 #4338ca, 5px 5px 0 #1e1b4b" }}>
+          Math Magic!
+        </h1>
+        <p className="text-white font-bold text-lg mt-1 opacity-90">Fun math for every kid! 🎉</p>
+      </div>
+
+      {/* Grade Picker */}
+      <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl p-5 mb-4">
+        <h2 className="text-xl font-black text-indigo-700 mb-3">🎓 What grade are you in?</h2>
+        <div className="grid grid-cols-3 gap-2">
+          {GRADES.map(g => (
+            <button key={g.id} onClick={() => setGrade(g.id)}
+              className={`py-3 rounded-2xl font-bold text-sm transition-all transform active:scale-95
+                ${grade === g.id
+                  ? "bg-indigo-500 text-white shadow-lg scale-105 ring-4 ring-indigo-300"
+                  : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100"}`}>
+              <div className="text-2xl mb-0.5">{g.emoji}</div>
+              <div>{g.label}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Level Picker */}
+      <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl p-5 mb-4">
+        <h2 className="text-xl font-black text-orange-600 mb-3">⚡ How hard?</h2>
+        <div className="grid grid-cols-2 gap-2">
+          {LEVELS.map(l => (
+            <button key={l.id} onClick={() => setLevel(l.id)}
+              className={`py-3 rounded-2xl font-bold text-sm transition-all transform active:scale-95
+                ${level === l.id
+                  ? `${l.bg} text-white shadow-lg scale-105 ring-4 ${l.ring}`
+                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
+              <div className="text-2xl mb-0.5">{l.emoji}</div>
+              <div>{l.label}</div>
+              {l.id === "challenge" && <div className="text-xs opacity-75 mt-0.5">Word Problems</div>}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Mode Picker — only shown when grade + level are picked */}
+      {grade && level && (
+        <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl p-5 mb-4 bounce-in">
+          <h2 className="text-xl font-black text-blue-600 mb-3 text-center">🎮 How do you want to play?</h2>
+          <div className="flex gap-3">
+            <button onClick={() => start("click")}
+              className="flex-1 py-5 bg-blue-500 hover:bg-blue-600 active:bg-blue-700 text-white rounded-2xl font-black text-base shadow-lg transition-all transform active:scale-95">
+              <div className="text-4xl mb-1">👆</div>
+              <div>Click Mode</div>
+              <div className="text-xs font-normal opacity-80 mt-1">Tap the answer!</div>
+            </button>
+            <button onClick={() => start("voice")}
+              className="flex-1 py-5 bg-green-500 hover:bg-green-600 active:bg-green-700 text-white rounded-2xl font-black text-base shadow-lg transition-all transform active:scale-95">
+              <div className="text-4xl mb-1">🎤</div>
+              <div>Voice Mode</div>
+              <div className="text-xs font-normal opacity-80 mt-1">Say the answer!</div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Floating math symbols */}
+      <div className="flex gap-4 text-4xl mt-2 select-none">
+        {["➕", "➖", "✖️", "➗"].map((s, i) => (
+          <span key={i} className="animate-bounce inline-block" style={{ animationDelay: `${i * 200}ms` }}>{s}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Play Screen ──────────────────────────────────────────────────────────────
+function PlayScreen({ grade, level, mode, onHome }) {
+  // Game state
+  const timeLimit = TIME_LIMITS[level] || 30;
+  const [score, setScore]         = useState(0);
+  const [streak, setStreak]       = useState(0);
+  const [bestStreak, setBest]     = useState(0);
+  const [total, setTotal]         = useState(0);
+  const [correct, setCorrect]     = useState(0);
+  const [status, setStatus]       = useState("idle"); // idle | correct | wrong | timeup
+  const [showHint, setShowHint]   = useState(false);
+  const [confetti, setConfetti]   = useState(false);
+  const [praiseMsg, setPraise]    = useState("");
+  const [timeLeft, setTimeLeft]   = useState(timeLimit);
+  const [lastTimePts, setLastTimePts] = useState(0);
+  // Voice state
+  const [voiceState, setVoice]    = useState("idle"); // idle | listening | processing
+  const [heardText, setHeard]     = useState("");
+
+  // ── Refs ────────────────────────────────────────────────────────────────────
+  const problemRef      = useRef(null);
+  const streakRef       = useRef(0);
+  const statusRef       = useRef("idle");
+  const usedQRef        = useRef(new Set());
+  const synthRef        = useRef(window.speechSynthesis);
+  const recRef          = useRef(null);      // single SR instance — never recreated
+  const acceptRef       = useRef(false);     // true only when we WANT to process speech
+  const recRunningRef   = useRef(false);     // tracks whether rec.start() has been called
+  const handleAnswerRef = useRef(null);      // stable ref to latest handleAnswer
+  const timeLeftRef     = useRef(timeLimit); // always current for use inside callbacks
+  const handleTimeUpRef = useRef(null);      // stable ref to latest handleTimeUp
+
+  const setStreakSync = (v) => { streakRef.current = v; setStreak(v); };
+  const setStatusSync = (v) => { statusRef.current = v; setStatus(v); };
+
+  // ── Problem generation ───────────────────────────────────────────────────────
+  const loadNewProblem = useCallback(() => {
+    setStatusSync("idle");
+    setShowHint(false);
+    setHeard("");
+    // Reset timer
+    timeLeftRef.current = timeLimit;
+    setTimeLeft(timeLimit);
+    let p, tries = 0;
+    do { p = generateProblem(grade, level); tries++; } while (usedQRef.current.has(p.question) && tries < 30);
+    usedQRef.current.add(p.question);
+    problemRef.current = p;
+    return p;
+  }, [grade, level, timeLimit]);
+
+  const [, forceRender] = useState(0);
+  const setProblem = useCallback((p) => { problemRef.current = p; forceRender(n => n + 1); }, []);
+
+  // ── Number parser — handles kids' speech, homophones, compound numbers ───────
+  const parseSpokenNumber = useCallback((text) => {
+    if (!text) return NaN;
+
+    // 1. Any digit sequence in the text (e.g. "it's 24" → 24)
+    const digitMatch = text.match(/\b(\d+(?:\.\d+)?)\b/);
+    if (digitMatch) return parseFloat(digitMatch[1]);
+
+    // 2. Normalise and fix common homophones / kids' mispronunciations
+    const normalized = text.toLowerCase()
+      .replace(/[^a-z\s]/g, ' ')
+      .replace(/\boh\b/g,    'zero')
+      .replace(/\bwon\b/g,   'one')  // "won" sounds like "one"
+      .replace(/\bwun\b/g,   'one')
+      .replace(/\bto\b/g,    'two')  // "to/too" → "two"
+      .replace(/\btoo\b/g,   'two')
+      .replace(/\bfore\b/g,  'four') // "fore" → "four"
+      .replace(/\bfor\b/g,   'four') // "for"  → "four"
+      .replace(/\bate\b/g,   'eight')// "ate"  → "eight"
+      .replace(/\btre\b/g,   'three')
+      .replace(/\bniner\b/g, 'nine') // pilot speech
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const ONES = {
+      zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9,
+      ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15,
+      sixteen:16, seventeen:17, eighteen:18, nineteen:19,
+    };
+    const TENS = {
+      twenty:20, thirty:30, forty:40, fifty:50,
+      sixty:60, seventy:70, eighty:80, ninety:90,
+    };
+
+    // 3. Walk through words, accumulate a number
+    const words = normalized.split(/[\s-]+/);
+    let result = 0, found = false, hundreds = 0;
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (w === 'hundred') {
+        hundreds += (result || 1) * 100; result = 0; found = true;
+      } else if (w in TENS) {
+        result += TENS[w]; found = true;
+        // peek for ones ("twenty four" → 24)
+        if (i + 1 < words.length && words[i + 1] in ONES) { result += ONES[words[++i]]; }
+      } else if (w in ONES) {
+        result += ONES[w]; found = true;
+      }
+    }
+    return found ? hundreds + result : NaN;
+  }, []);
+
+  // ── TTS — gates the mic while speaking so it can't hear itself ──────────────
+  const cleanForSpeech = (text) => text
+    .replace(/×/g, ' times ').replace(/÷/g, ' divided by ').replace(/−/g, ' minus ')
+    .replace(/___/g, ' blank ').replace(/\//g, ' over ').replace(/\n/g, '. ')
+    .replace(/%/g, ' percent ').replace(/\+/g, ' plus ');
+
+  const speak = useCallback((text, onEnd) => {
+    // Stop accepting answers while we're speaking — prevents TTS feedback loop
+    acceptRef.current = false;
+    setVoice("idle");
+    synthRef.current?.cancel();
+    const utt = new SpeechSynthesisUtterance(cleanForSpeech(text));
+    utt.rate = 0.85; utt.pitch = 1.1; utt.volume = 1;
+    utt.onend = () => {
+      // 600 ms silence buffer so the room echo fades before we accept answers again
+      setTimeout(() => { if (onEnd) onEnd(); }, 600);
+    };
+    synthRef.current?.speak(utt);
+  }, []);
+
+  // ── Speech recognition — created ONCE, runs continuously ────────────────────
+  // continuous:true means we call rec.start() exactly ONCE for the whole session,
+  // so Chrome only ever shows the permission prompt one time.
+  const initRecognition = useCallback(() => {
+    if (recRef.current) return recRef.current;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return null;
+
+    const rec = new SR();
+    rec.lang            = 'en-US';
+    rec.continuous      = true;   // keep session alive — NO repeated permission prompts
+    rec.interimResults  = false;
+    rec.maxAlternatives = 5;      // try up to 5 transcriptions to find a number
+
+    rec.onresult = (e) => {
+      if (!acceptRef.current) return; // ignore results while TTS is playing or between Qs
+      acceptRef.current = false;      // accept only one answer per question
+      setVoice("processing");
+
+      // Collect all alternative transcripts for this result
+      const result = e.results[e.results.length - 1];
+      const alts = Array.from({ length: result.length }, (_, i) => result[i].transcript.trim());
+      setHeard(alts[0]);
+
+      // Try each alternative until we find a parseable number
+      for (const alt of alts) {
+        const val = parseSpokenNumber(alt);
+        if (!isNaN(val)) { handleAnswerRef.current?.(val); return; }
+      }
+      // None of the alternatives contained a number
+      setVoice("idle");
+      setHeard("Hmm, didn't catch that — tap 🎤 and say the number again!");
+    };
+
+    rec.onerror = (e) => {
+      if (e.error === 'no-speech') return; // normal timeout — don't treat as error
+      if (e.error === 'aborted')   return; // we called rec.stop() ourselves
+      console.warn('SR error:', e.error);
+      if (e.error === 'not-allowed') {
+        alert('Microphone access was denied. Please allow it in your browser and reload.');
+      }
+      recRunningRef.current = false;
+    };
+
+    rec.onend = () => {
+      recRunningRef.current = false;
+      // With continuous:true this fires only on error/abort — restart automatically
+      if (mode === 'voice') {
+        setTimeout(() => {
+          try { rec.start(); recRunningRef.current = true; } catch {}
+        }, 200);
+      }
+    };
+
+    recRef.current = rec;
+    return rec;
+  }, [mode, parseSpokenNumber]);
+
+  const startListening = useCallback(() => {
+    const rec = initRecognition();
+    if (!rec) { alert('Voice mode requires Chrome. Please open this page in Chrome!'); return; }
+    // Start the session if not already running
+    if (!recRunningRef.current) {
+      try { rec.start(); recRunningRef.current = true; } catch {}
+    }
+    // Open the gate — the next speech result will be processed
+    acceptRef.current = true;
+    setVoice("listening");
+  }, [initRecognition]);
+
+  // ── Answer checking ──────────────────────────────────────────────────────────
+  const handleAnswer = useCallback((selected) => {
+    const p = problemRef.current;
+    if (!p || statusRef.current !== "idle") return;
+    const isOk = Math.abs(Number(selected) - Number(p.answer)) < 0.12;
+
+    if (isOk) {
+      const newStreak = streakRef.current + 1;
+      const timePts = Math.round((timeLeftRef.current / timeLimit) * 15);
+      setStreakSync(newStreak);
+      setBest(b => Math.max(b, newStreak));
+      setLastTimePts(timePts);
+      setScore(s => s + 10 + newStreak * 2 + timePts);
+      setCorrect(c => c + 1);
+      setTotal(t => t + 1);
+      setStatusSync("correct");
+      setConfetti(true);
+      const msg = PRAISE[rnd(0, PRAISE.length - 1)];
+      setPraise(msg);
+      speak(msg, () => {
+        setConfetti(false);
+        const next = loadNewProblem();
+        setProblem(next);
+        if (mode === "voice") {
+          speak(next.question, () => startListening());
+        }
+      });
+    } else {
+      setStreakSync(0);
+      setTotal(t => t + 1);
+      setStatusSync("wrong");
+      speak("Almost! Try again — tap the mic and say your answer.");
+      setTimeout(() => { setStatusSync("idle"); setVoice("idle"); }, 1800);
+    }
+  }, [speak, startListening, loadNewProblem, setProblem, mode, timeLimit]);
+
+  // Keep ref in sync so the SR onresult closure always has the latest handleAnswer
+  handleAnswerRef.current = handleAnswer;
+
+  // ── Time-up handler ──────────────────────────────────────────────────────────
+  const handleTimeUp = useCallback(() => {
+    if (statusRef.current !== "idle") return;
+    setStreakSync(0);
+    setTotal(t => t + 1);
+    setStatusSync("timeup");
+    acceptRef.current = false;
+    const ans = problemRef.current?.answer ?? "?";
+    speak(`Time's up! The answer was ${ans}.`);
+    setTimeout(() => {
+      setConfetti(false);
+      const next = loadNewProblem();
+      setProblem(next);
+      if (mode === "voice") speak(next.question, () => startListening());
+    }, 2800);
+  }, [speak, startListening, loadNewProblem, setProblem, mode]);
+
+  handleTimeUpRef.current = handleTimeUp;
+
+  // ── Timer countdown ──────────────────────────────────────────────────────────
+  useEffect(() => {
+    // Keep the ref in sync for callback access
+    timeLeftRef.current = timeLeft;
+  }, [timeLeft]);
+
+  useEffect(() => {
+    if (status !== "idle") return; // paused during correct/wrong/timeup feedback
+    if (timeLeft <= 0) {
+      handleTimeUpRef.current?.();
+      return;
+    }
+    const id = setTimeout(() => setTimeLeft(t => t - 1), 1000);
+    return () => clearTimeout(id);
+  }, [timeLeft, status]);
+
+  // ── Init ─────────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    const p = loadNewProblem();
+    setProblem(p);
+    if (mode === "voice") {
+      // Pre-warm getUserMedia so the browser grants mic permission once up front,
+      // then hand off to SpeechRecognition (which reuses the same grant).
+      navigator.mediaDevices?.getUserMedia({ audio: true })
+        .then(s => s.getTracks().forEach(t => t.stop()))
+        .catch(() => {})
+        .finally(() => {
+          speak(p.question, () => startListening());
+        });
+    }
+    return () => {
+      synthRef.current?.cancel();
+      acceptRef.current = false;
+      try { recRef.current?.stop(); } catch {}
+    };
+  }, []);
+
+  // ── UI data ─────────────────────────────────────────────────────────────────
+  const problem   = problemRef.current;
+  const gradeInfo = GRADES.find(g => g.id === grade);
+  const levelInfo = LEVELS.find(l => l.id === level);
+  const accuracy  = total > 0 ? Math.round((correct / total) * 100) : 0;
+
+  const formatChoice = (c) => {
+    if (!problem?.isDecimal) return c;
+    // Show fractions nicely: 0.25 → 1/4, 0.5 → 1/2, 0.75 → 3/4, etc.
+    const fracs = { 0.0833:'1/12', 0.1667:'2/12', 0.25:'1/4', 0.3333:'1/3',
+      0.4167:'5/12', 0.5:'1/2', 0.5833:'7/12', 0.6667:'2/3', 0.75:'3/4', 0.8333:'5/6',
+      0.9167:'11/12', 1.0833:'13/12', 1.1667:'7/6', 1.25:'5/4' };
+    const rounded = Math.round(c * 1000) / 1000;
+    const key = Object.keys(fracs).find(k => Math.abs(Number(k) - rounded) < 0.01);
+    if (key) return fracs[key];
+    if (Number.isInteger(c)) return c;
+    return c.toFixed(1);
+  };
+
+  if (!problem) return (
+    <div className="min-h-screen bg-gradient-to-b from-sky-400 to-indigo-300 flex items-center justify-center">
+      <div className="text-6xl animate-spin select-none">🧮</div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-sky-400 via-blue-200 to-indigo-200 flex flex-col p-3 pb-5">
+      <Confetti active={confetti} />
+
+      {/* ── Header ── */}
+      <div className="flex items-start justify-between mb-3 gap-2">
+        <button
+          onClick={() => { synthRef.current?.cancel(); acceptRef.current = false; try { recRef.current?.stop(); } catch {} onHome(); }}
+          className="bg-white rounded-2xl px-3 py-2 font-bold text-indigo-600 shadow-md hover:bg-indigo-50 text-sm transition active:scale-95 whitespace-nowrap">
+          ← Home
+        </button>
+        <div className="flex gap-2">
+          {[
+            { label: "SCORE",  value: score,       color: "text-indigo-600" },
+            { label: "STREAK", value: `🔥${streak}`, color: "text-orange-500" },
+            { label: "RIGHT",  value: `${accuracy}%`, color: "text-green-600" },
+          ].map(({ label, value, color }) => (
+            <div key={label} className="bg-white rounded-2xl px-2 py-1.5 text-center shadow-md min-w-[54px]">
+              <div className="text-xs text-gray-400 font-semibold leading-none">{label}</div>
+              <div className={`text-lg font-black leading-tight ${color}`}>{value}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Badges ── */}
+      <div className="flex flex-wrap justify-center gap-2 mb-3">
+        <span className="bg-indigo-500 text-white rounded-full px-3 py-0.5 text-xs font-bold shadow select-none">
+          {gradeInfo?.emoji} {gradeInfo?.full}
+        </span>
+        <span className={`${levelInfo?.bg} text-white rounded-full px-3 py-0.5 text-xs font-bold shadow select-none`}>
+          {levelInfo?.emoji} {levelInfo?.label}
+        </span>
+        <span className={`rounded-full px-3 py-0.5 text-xs font-bold shadow text-white select-none ${mode === "voice" ? "bg-green-500" : "bg-blue-500"}`}>
+          {mode === "voice" ? "🎤 Voice" : "👆 Click"}
+        </span>
+      </div>
+
+      {/* ── Timer Bar ── */}
+      {(() => {
+        const pct = Math.max(0, (timeLeft / timeLimit) * 100);
+        const isDanger = pct <= 25;
+        const isWarn   = pct <= 50;
+        const barColor = isDanger ? "bg-red-500" : isWarn ? "bg-yellow-400" : "bg-green-400";
+        return (
+          <div className="w-full bg-white bg-opacity-50 rounded-full h-3 mb-3 overflow-hidden shadow-inner">
+            <div className={`h-3 rounded-full transition-all duration-1000 ${barColor} ${isDanger && status==="idle" ? "timer-danger" : ""}`}
+              style={{ width: `${pct}%` }} />
+          </div>
+        );
+      })()}
+      <div className="text-center text-xs font-bold mb-2 select-none"
+        style={{ color: timeLeft <= timeLimit*0.25 ? "#ef4444" : timeLeft <= timeLimit*0.5 ? "#d97706" : "#166534" }}>
+        ⏱ {timeLeft}s
+      </div>
+
+      {/* ── Question Card ── */}
+      <div className={`bg-white rounded-3xl shadow-2xl p-6 mb-4 text-center transition-all duration-200
+        ${status === "correct" ? "ring-4 ring-green-400 bg-green-50" : ""}
+        ${status === "wrong"   ? "ring-4 ring-red-300 bg-red-50 shake" : ""}
+        ${status === "timeup"  ? "ring-4 ring-orange-300 bg-orange-50" : ""}`}>
+
+        {status === "correct" ? (
+          <div>
+            <div className="text-4xl font-black text-green-600 bounce-in">{praiseMsg}</div>
+            <Stars count={streak} />
+            <div className="text-sm text-green-500 font-bold mt-2">
+              +{10 + streak * 2 + lastTimePts} pts
+              {lastTimePts > 0 && <span className="ml-1 text-blue-500">(⚡+{lastTimePts} speed bonus!)</span>}
+            </div>
+          </div>
+        ) : status === "timeup" ? (
+          <div>
+            <div className="text-4xl font-black text-orange-500 bounce-in">⏰ Time's Up!</div>
+            <div className="text-lg mt-3 text-gray-600">The answer was <strong className="text-orange-600">{problem.answer}</strong></div>
+            <div className="text-sm text-gray-400 mt-1">Next question coming up…</div>
+          </div>
+        ) : (
+          <>
+            <div className="text-3xl font-black text-gray-800 leading-tight whitespace-pre-line select-none">
+              {problem.question}
+            </div>
+            {status === "wrong" && (
+              <div className="text-xl mt-3 text-red-500 font-bold">😅 Not quite — try again!</div>
+            )}
+          </>
+        )}
+
+        {showHint && status !== "correct" && (
+          <div className="mt-4 bg-yellow-50 border-2 border-yellow-300 rounded-2xl p-3 text-yellow-800 font-semibold text-sm">
+            💡 {problem.hint}
+          </div>
+        )}
+      </div>
+
+      {/* ── Click Mode: Answer Buttons ── */}
+      {mode === "click" && (status === "idle" || status === "wrong") && (
+        <div className="grid grid-cols-2 gap-3 mb-3">
+          {problem.choices.map((choice, i) => (
+            <button key={i} onClick={() => handleAnswer(choice)}
+              className="bg-white hover:bg-indigo-50 active:bg-indigo-100 rounded-2xl py-5 text-3xl font-black text-indigo-700 shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-transparent hover:border-indigo-300">
+              {formatChoice(choice)}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* ── Voice Mode UI ── */}
+      {mode === "voice" && (status === "idle" || status === "wrong") && (
+        <div className="flex flex-col items-center gap-4 mb-3">
+          {/* Mic indicator */}
+          <div className={`w-28 h-28 rounded-full flex items-center justify-center text-5xl shadow-xl transition-all duration-300 select-none
+            ${voiceState === "listening"  ? "bg-green-400 mic-pulse"   : ""}
+            ${voiceState === "processing" ? "bg-yellow-400 animate-pulse" : ""}
+            ${voiceState === "idle"       ? "bg-gray-100" : ""}`}>
+            {voiceState === "listening"  ? "🎤" : ""}
+            {voiceState === "processing" ? "🤔" : ""}
+            {voiceState === "idle"       ? "😴" : ""}
+          </div>
+
+          <div className="font-bold text-lg text-center leading-tight">
+            {voiceState === "listening"  && <span className="text-green-700 animate-pulse">I'm listening... 👂</span>}
+            {voiceState === "processing" && <span className="text-yellow-700">Checking your answer...</span>}
+            {voiceState === "idle"       && <span className="text-gray-500 text-base">Tap <strong>🎤 Speak Answer</strong> below!</span>}
+          </div>
+
+          {heardText !== "" && (
+            <div className="bg-white rounded-2xl px-4 py-2 shadow text-sm font-medium text-gray-600">
+              I heard: <strong>"{heardText}"</strong>
+            </div>
+          )}
+
+          <div className="flex gap-3 flex-wrap justify-center">
+            <button onClick={() => speak(problem.question, () => startListening())}
+              className="bg-blue-100 text-blue-700 hover:bg-blue-200 active:bg-blue-300 rounded-2xl px-4 py-2.5 font-bold text-sm shadow transition active:scale-95">
+              🔊 Hear Question
+            </button>
+            <button onClick={startListening} disabled={voiceState === "listening"}
+              className={`rounded-2xl px-5 py-2.5 font-bold text-sm shadow transition active:scale-95 text-white
+                ${voiceState === "listening"
+                  ? "bg-green-300 cursor-default"
+                  : "bg-green-500 hover:bg-green-600 active:bg-green-700"}`}>
+              🎤 {voiceState === "listening" ? "Listening…" : "Speak Answer"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Bottom Controls ── */}
+      {(status === "idle" || status === "wrong") && (
+        <div className="flex justify-center gap-3 mt-auto">
+          <button onClick={() => setShowHint(h => !h)}
+            className="bg-yellow-300 hover:bg-yellow-400 active:bg-yellow-500 text-yellow-900 font-bold rounded-2xl px-4 py-2 shadow text-sm transition active:scale-95">
+            💡 {showHint ? "Hide Hint" : "Need a Hint?"}
+          </button>
+          <button onClick={() => {
+              const p = loadNewProblem();
+              setProblem(p);
+              if (mode === "voice") speak(p.question, () => startListening());
+            }}
+            className="bg-gray-100 hover:bg-gray-200 active:bg-gray-300 text-gray-600 font-bold rounded-2xl px-4 py-2 shadow text-sm transition active:scale-95">
+            ⏭ Skip
+          </button>
+        </div>
+      )}
+
+      {/* ── Footer Stats ── */}
+      <div className="text-center text-xs text-indigo-400 font-semibold mt-4 select-none">
+        {total} answered · Best streak 🔥{bestStreak} · {score} pts total
+      </div>
+    </div>
+  );
+}
+
+// ─── Root ─────────────────────────────────────────────────────────────────────
+function App() {
+  const [screen, setScreen] = useState("home");
+  const [config, setConfig] = useState(null);
+
+  const handleStart = (grade, level, mode) => {
+    setConfig({ grade, level, mode });
+    setScreen("play");
+  };
+
+  return screen === "play" && config
+    ? <PlayScreen {...config} onHome={() => setScreen("home")} />
+    : <HomeScreen onStart={handleStart} />;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
